@@ -127,19 +127,32 @@ load_variables <- function(
     }else if(httr::http_status(resp)$category != "Success"){
       stop(paste("API request failed. Reason:", httr::http_status(resp)$message))
     }
-    dat <- resp %>%
+    variables <- resp %>%
       httr::content(as = "text") %>%
-      jsonlite::fromJSON() %>%
-      purrr::modify_depth(2, function(x) {
-        x$validValues <- NULL
-        x
-      }) %>%
-      purrr::flatten_df(.id = "name") %>%
-      dplyr::arrange(name)
+      jsonlite::fromJSON(simplifyVector = FALSE) %>%
+      purrr::pluck("variables")
 
-    out <- dat[,1:3]
+    extract_field <- function(variable, field) {
+      value <- variable[[field]]
+      if (is.null(value)) NA_character_ else as.character(value[[1L]])
+    }
 
-    names(out) <- tolower(names(out))
+    out <- dplyr::tibble(
+      name = names(variables),
+      label = unname(vapply(
+        variables,
+        extract_field,
+        character(1),
+        field = "label"
+      )),
+      concept = unname(vapply(
+        variables,
+        extract_field,
+        character(1),
+        field = "concept"
+      ))
+    ) %>%
+      dplyr::arrange(.data$name)
 
     out1 <- out[grepl("^B[0-9]|^C[0-9]|^DP[0-9]|^S[0-9]|^P.*[0-9]|^H.*[0-9]|^K[0-9]|^CP[0-9]|^T[0-9]",
                       out$name), ]
