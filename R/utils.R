@@ -1,3 +1,81 @@
+# Helpers for post-processing PUMS API responses
+
+pums_pad_variables <- function(data, metadata, id_variables) {
+  variable_metadata <- metadata %>%
+    dplyr::filter(!is.na(.data$val_length)) %>%
+    dplyr::distinct(.data$var_code, .data$val_length, .data$val_na)
+
+  variables <- variable_metadata$var_code[
+    variable_metadata$var_code %in% names(data) &
+      !variable_metadata$var_code %in% id_variables
+  ]
+
+  # This loop is over requested columns, not records. Each string operation
+  # remains vectorized over the complete PUMS response column.
+  for (variable in variables) {
+    details <- variable_metadata[variable_metadata$var_code == variable, ]
+    value <- data[[variable]]
+
+    if (!is.na(details$val_na)) {
+      missing <- !is.na(value) & value == as.character(details$val_na)
+      value[missing] <- strrep("b", details$val_length)
+    }
+
+    if (variable == "NAICSP") {
+      value[!is.na(value) & value == "*"] <- "bbbbbbbb"
+    } else {
+      value <- stringr::str_pad(value, details$val_length, pad = "0")
+    }
+
+    data[[variable]] <- value
+  }
+
+  other_variables <- setdiff(names(data), c(id_variables, variables))
+  data <- data[c(id_variables, other_variables, variables)]
+
+  numeric_variables <- metadata %>%
+    dplyr::filter(.data$data_type == "num") %>%
+    dplyr::distinct(.data$var_code) %>%
+    dplyr::pull()
+  numeric_variables <- intersect(numeric_variables, names(data))
+
+  data[numeric_variables] <- lapply(
+    data[numeric_variables],
+    function(value) suppressWarnings(as.double(value))
+  )
+
+  data
+}
+
+pums_recode_variables <- function(data, metadata, id_variables) {
+  lookup <- metadata %>%
+    dplyr::select("var_code", value = "val_min", "val_label")
+
+  variables <- metadata %>%
+    dplyr::filter(.data$recode) %>%
+    dplyr::distinct(.data$var_code) %>%
+    dplyr::pull()
+  variables <- variables[
+    variables %in% names(data) & !variables %in% id_variables
+  ]
+
+  # The loop selects per-column metadata; match() and parse_factor() operate on
+  # every record in that column in one vectorized call.
+  for (variable in variables) {
+    variable_lookup <- lookup[lookup$var_code == variable, ]
+    labels <- variable_lookup$val_label[
+      match(data[[variable]], variable_lookup$value)
+    ]
+    data[[paste0(variable, "_label")]] <- readr::parse_factor(
+      labels,
+      ordered = TRUE,
+      levels = variable_lookup$val_label
+    )
+  }
+
+  data
+}
+
 # Called to check to see if "state" is a FIPS code, full name or abbreviation.
 #
 # returns NULL if input is NULL

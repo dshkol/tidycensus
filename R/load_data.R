@@ -761,7 +761,6 @@ get_pums_recode_years <- function(survey) {
   sort(unique(as.integer(yrs)))
 }
 
-
 load_data_pums <- function(variables, state, puma, key, year, survey,
                            variables_filter, recode, show_call) {
 
@@ -943,102 +942,23 @@ load_data_pums <- function(variables, state, puma, key, year, survey,
 
   # Only works for years included in pums_variables data dictionary
   if (year %in% recode_years) {
-    var_val_length <- pums_variables_filter %>%
-      filter(!is.na(.data$val_length)) %>%
-      distinct(.data$var_code, .data$val_length, .data$val_na)
-
-    num_vars <- pums_variables_filter %>%
-      filter(.data$data_type == "num") %>%
-      distinct(.data$var_code) %>%
-      pull()
-
-    # For all variables in which we know what the length should be, pad with 0s
-    dat_padded <- suppressWarnings(
-      dat %>%
-        select(.data$SERIALNO, .data$SPORDER, any_of(var_val_length$var_code)) %>%
-        pivot_longer(
-          cols = -c(.data$SERIALNO, .data$SPORDER),
-          names_to = "var_code",
-          values_to = "val"
-        ) %>%
-        left_join(var_val_length, by = "var_code") %>%
-        mutate(
-          val = ifelse(!is.na(.data$val_na) & .data$val_na == .data$val, strrep("b", .data$val_length), .data$val),
-          val = ifelse(.data$var_code != "NAICSP", str_pad(.data$val, .data$val_length, pad = "0"), .data$val),
-          val = ifelse(.data$var_code == "NAICSP" & .data$val == "*", "bbbbbbbb", .data$val),  # special NULL value returned by API for this var
-        ) %>%
-        select(-.data$val_length, -.data$val_na) %>%
-        pivot_wider(
-          names_from = .data$var_code,
-          values_from = .data$val
-        )
+    dat <- pums_pad_variables(
+      dat,
+      pums_variables_filter,
+      id_variables = c("SERIALNO", "SPORDER")
     )
-
-    # Rejoin padded variables to API return
-    dat <- dat %>%
-      select(.data$SERIALNO, .data$SPORDER, !any_of(var_val_length$var_code)) %>%
-      left_join(dat_padded, by = c("SERIALNO", "SPORDER")) %>%
-      mutate_at(vars(any_of(num_vars)), as.double)
-    }
+  }
 
   # Do you want to return value labels also?
   if (recode) {
 
     # Only works for years included in pums_variables data dictionary
     if (year %in% recode_years) {
-      var_lookup <- pums_variables_filter %>%
-        select(.data$var_code, val = .data$val_min, .data$val_label)
-
-      # Vector of variables that are possible to recode
-      vars_to_recode <- pums_variables_filter %>%
-        filter(.data$recode) %>%
-        distinct(.data$var_code) %>%
-        pull()
-
-      # Pivot to long format and join variable codes to lookup table with labels
-      recoded_long <- suppressWarnings(
-        dat %>%
-        select(.data$SERIALNO, .data$SPORDER, any_of(vars_to_recode)) %>%
-        pivot_longer(
-          cols = -c(.data$SERIALNO, .data$SPORDER),
-          names_to = "var_code",
-          values_to = "val"
-        ) %>%
-        left_join(var_lookup, by = c("var_code", "val")) %>%
-        select(-.data$val)
+      dat <- pums_recode_variables(
+        dat,
+        pums_variables_filter,
+        id_variables = c("SERIALNO", "SPORDER")
       )
-
-      # Create a "pivot spec" with nicer names for the labeled columns
-      # https://tidyr.tidyverse.org/articles/pivot.html#wider-1
-      spec <- recoded_long %>%
-        build_wider_spec(
-          names_from = .data$var_code,
-          values_from = .data$val_label
-        ) %>%
-        mutate(.name = paste0(.data$var_code, "_label", ""))
-
-      recoded_wide <- recoded_long %>%
-        pivot_wider_spec(spec)
-
-      recode_v <- recoded_long %>% pull(var_code) %>% unique()
-
-      for (var in recode_v){
-
-        order_v <- var_lookup %>%
-          filter(var_code==var) %>%
-          pull(val_label)
-
-        var_label <- str_c(var, "_label")
-
-        recoded_wide[[var_label]] <-
-          readr::parse_factor(recoded_wide[[var_label]], ordered=TRUE, levels=order_v)
-
-      }
-
-
-      # Join recoded columns to API return
-      dat <- dat %>%
-        left_join(recoded_wide, by = c("SERIALNO", "SPORDER"))
     } else {
       message(paste("Recoding is currently supported for",
                     min(recode_years), "-", max(recode_years),
@@ -1224,42 +1144,11 @@ load_data_pums_vacant <- function(variables, state, puma, key, year, survey,
 
   # Only works for years included in pums_variables data dictionary
   if (year %in% recode_years) {
-    var_val_length <- pums_variables_filter %>%
-      dplyr::filter(!is.na(.data$val_length)) %>%
-      dplyr::distinct(.data$var_code, .data$val_length, .data$val_na)
-
-    num_vars <- pums_variables_filter %>%
-      dplyr::filter(.data$data_type == "num") %>%
-      dplyr::distinct(.data$var_code) %>%
-      dplyr::pull()
-
-    # For all variables in which we know what the length should be, pad with 0s
-    dat_padded <- suppressWarnings(
-      dat %>%
-        dplyr::select(.data$SERIALNO, dplyr::any_of(var_val_length$var_code)) %>%
-        tidyr::pivot_longer(
-          cols = -c(.data$SERIALNO),
-          names_to = "var_code",
-          values_to = "val"
-        ) %>%
-        dplyr::left_join(var_val_length, by = "var_code") %>%
-        dplyr::mutate(
-          val = ifelse(!is.na(.data$val_na) & .data$val_na == .data$val, strrep("b", .data$val_length), .data$val),
-          val = ifelse(.data$var_code != "NAICSP", str_pad(.data$val, .data$val_length, pad = "0"), .data$val),
-          val = ifelse(.data$var_code == "NAICSP" & .data$val == "*", "bbbbbbbb", .data$val),  # special NULL value returned by API for this var
-        ) %>%
-        dplyr::select(-.data$val_length, -.data$val_na) %>%
-        tidyr::pivot_wider(
-          names_from = .data$var_code,
-          values_from = .data$val
-        )
+    dat <- pums_pad_variables(
+      dat,
+      pums_variables_filter,
+      id_variables = "SERIALNO"
     )
-
-    # Rejoin padded variables to API return
-    dat <- dat %>%
-      dplyr::select(.data$SERIALNO, !dplyr::any_of(var_val_length$var_code)) %>%
-      dplyr::left_join(dat_padded, by = c("SERIALNO")) %>%
-      dplyr::mutate_at(vars(dplyr::any_of(num_vars)), as.double)
   }
 
   # Do you want to return value labels also?
@@ -1267,59 +1156,11 @@ load_data_pums_vacant <- function(variables, state, puma, key, year, survey,
 
     # Only works for years included in pums_variables data dictionary
     if (year %in% recode_years) {
-      var_lookup <- pums_variables_filter %>%
-        dplyr::select(.data$var_code, val = .data$val_min, .data$val_label)
-
-      # Vector of variables that are possible to recode
-      vars_to_recode <- pums_variables_filter %>%
-        dplyr::filter(.data$recode) %>%
-        dplyr::distinct(.data$var_code) %>%
-        dplyr::pull()
-
-      # Pivot to long format and join variable codes to lookup table with labels
-      recoded_long <- suppressWarnings(
-        dat %>%
-          dplyr::select(.data$SERIALNO, dplyr::any_of(vars_to_recode)) %>%
-          tidyr::pivot_longer(
-            cols = -c(.data$SERIALNO),
-            names_to = "var_code",
-            values_to = "val"
-          ) %>%
-          dplyr::left_join(var_lookup, by = c("var_code", "val")) %>%
-          dplyr::select(-.data$val)
+      dat <- pums_recode_variables(
+        dat,
+        pums_variables_filter,
+        id_variables = "SERIALNO"
       )
-
-      # Create a "pivot spec" with nicer names for the labeled columns
-      # https://tidyr.tidyverse.org/articles/pivot.html#wider-1
-      spec <- recoded_long %>%
-        tidyr::build_wider_spec(
-          names_from = .data$var_code,
-          values_from = .data$val_label
-        ) %>%
-        dplyr::mutate(.name = paste0(.data$var_code, "_label", ""))
-
-      recoded_wide <- recoded_long %>%
-        tidyr::pivot_wider_spec(spec)
-
-      recode_v <- recoded_long %>% dplyr::pull(var_code) %>% unique()
-
-      for (var in recode_v){
-
-        order_v <- var_lookup %>%
-          dplyr::filter(var_code==var) %>%
-          dplyr::pull(val_label)
-
-        var_label <- stringr::str_c(var, "_label")
-
-        recoded_wide[[var_label]] <-
-          readr::parse_factor(recoded_wide[[var_label]], ordered=TRUE, levels=order_v)
-
-      }
-
-
-      # Join recoded columns to API return
-      dat <- dat %>%
-        dplyr::left_join(recoded_wide, by = c("SERIALNO"))
     } else {
       message(paste("Recoding is currently supported for",
                     min(recode_years), "-", max(recode_years),
