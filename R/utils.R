@@ -9,29 +9,26 @@ pums_pad_variables <- function(data, metadata, id_variables) {
     variable_metadata$var_code %in% names(data) &
       !variable_metadata$var_code %in% id_variables
   ]
-  details <- variable_metadata[
-    match(variables, variable_metadata$var_code),
-  ]
 
-  data[variables] <- Map(
-    function(value, variable, width, missing_value) {
-      if (!is.na(missing_value)) {
-        missing <- !is.na(value) & value == as.character(missing_value)
-        value[missing] <- strrep("b", width)
-      }
+  # This loop is over requested columns, not records. Each string operation
+  # remains vectorized over the complete PUMS response column.
+  for (variable in variables) {
+    details <- variable_metadata[variable_metadata$var_code == variable, ]
+    value <- data[[variable]]
 
-      if (variable == "NAICSP") {
-        value[!is.na(value) & value == "*"] <- "bbbbbbbb"
-        value
-      } else {
-        stringr::str_pad(value, width, pad = "0")
-      }
-    },
-    data[variables],
-    variables,
-    details$val_length,
-    details$val_na
-  )
+    if (!is.na(details$val_na)) {
+      missing <- !is.na(value) & value == as.character(details$val_na)
+      value[missing] <- strrep("b", details$val_length)
+    }
+
+    if (variable == "NAICSP") {
+      value[!is.na(value) & value == "*"] <- "bbbbbbbb"
+    } else {
+      value <- stringr::str_pad(value, details$val_length, pad = "0")
+    }
+
+    data[[variable]] <- value
+  }
 
   other_variables <- setdiff(names(data), c(id_variables, variables))
   data <- data[c(id_variables, other_variables, variables)]
@@ -61,27 +58,20 @@ pums_recode_variables <- function(data, metadata, id_variables) {
   variables <- variables[
     variables %in% names(data) & !variables %in% id_variables
   ]
-  if (!length(variables)) {
-    return(data)
-  }
-  variable_lookups <- unname(split(lookup, lookup$var_code)[variables])
 
-  recoded <- Map(
-    function(value, variable_lookup) {
-      labels <- variable_lookup$val_label[
-        match(value, variable_lookup$value)
-      ]
-      readr::parse_factor(
-        labels,
-        ordered = TRUE,
-        levels = variable_lookup$val_label
-      )
-    },
-    data[variables],
-    variable_lookups
-  )
-  names(recoded) <- paste0(variables, "_label")
-  data[names(recoded)] <- recoded
+  # The loop selects per-column metadata; match() and parse_factor() operate on
+  # every record in that column in one vectorized call.
+  for (variable in variables) {
+    variable_lookup <- lookup[lookup$var_code == variable, ]
+    labels <- variable_lookup$val_label[
+      match(data[[variable]], variable_lookup$value)
+    ]
+    data[[paste0(variable, "_label")]] <- readr::parse_factor(
+      labels,
+      ordered = TRUE,
+      levels = variable_lookup$val_label
+    )
+  }
 
   data
 }
