@@ -1,3 +1,91 @@
+# Helpers for post-processing PUMS API responses
+
+pums_pad_variables <- function(data, metadata, id_variables) {
+  variable_metadata <- metadata %>%
+    dplyr::filter(!is.na(.data$val_length)) %>%
+    dplyr::distinct(.data$var_code, .data$val_length, .data$val_na)
+
+  variables <- variable_metadata$var_code[
+    variable_metadata$var_code %in% names(data) &
+      !variable_metadata$var_code %in% id_variables
+  ]
+  details <- variable_metadata[
+    match(variables, variable_metadata$var_code),
+  ]
+
+  data[variables] <- Map(
+    function(value, variable, width, missing_value) {
+      if (!is.na(missing_value)) {
+        missing <- !is.na(value) & value == as.character(missing_value)
+        value[missing] <- strrep("b", width)
+      }
+
+      if (variable == "NAICSP") {
+        value[!is.na(value) & value == "*"] <- "bbbbbbbb"
+        value
+      } else {
+        stringr::str_pad(value, width, pad = "0")
+      }
+    },
+    data[variables],
+    variables,
+    details$val_length,
+    details$val_na
+  )
+
+  other_variables <- setdiff(names(data), c(id_variables, variables))
+  data <- data[c(id_variables, other_variables, variables)]
+
+  numeric_variables <- metadata %>%
+    dplyr::filter(.data$data_type == "num") %>%
+    dplyr::distinct(.data$var_code) %>%
+    dplyr::pull()
+  numeric_variables <- intersect(numeric_variables, names(data))
+
+  data[numeric_variables] <- lapply(
+    data[numeric_variables],
+    function(value) suppressWarnings(as.double(value))
+  )
+
+  data
+}
+
+pums_recode_variables <- function(data, metadata, id_variables) {
+  lookup <- metadata %>%
+    dplyr::select("var_code", value = "val_min", "val_label")
+
+  variables <- metadata %>%
+    dplyr::filter(.data$recode) %>%
+    dplyr::distinct(.data$var_code) %>%
+    dplyr::pull()
+  variables <- variables[
+    variables %in% names(data) & !variables %in% id_variables
+  ]
+  if (!length(variables)) {
+    return(data)
+  }
+  variable_lookups <- unname(split(lookup, lookup$var_code)[variables])
+
+  recoded <- Map(
+    function(value, variable_lookup) {
+      labels <- variable_lookup$val_label[
+        match(value, variable_lookup$value)
+      ]
+      readr::parse_factor(
+        labels,
+        ordered = TRUE,
+        levels = variable_lookup$val_label
+      )
+    },
+    data[variables],
+    variable_lookups
+  )
+  names(recoded) <- paste0(variables, "_label")
+  data[names(recoded)] <- recoded
+
+  data
+}
+
 # Called to check to see if "state" is a FIPS code, full name or abbreviation.
 #
 # returns NULL if input is NULL

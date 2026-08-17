@@ -90,15 +90,19 @@ baseline_pums_postprocess <- function(data, metadata, id_variables,
     dplyr::mutate(.name = paste0(.data$var_code, "_label"))
   recoded_wide <- tidyr::pivot_wider_spec(recoded_long, spec)
 
-  for (variable in unique(recoded_long$var_code)) {
-    levels <- lookup$val_label[lookup$var_code == variable]
-    label <- paste0(variable, "_label")
-    recoded_wide[[label]] <- readr::parse_factor(
-      recoded_wide[[label]],
-      ordered = TRUE,
-      levels = levels
-    )
-  }
+  recode_variables <- unique(recoded_long$var_code)
+  label_names <- paste0(recode_variables, "_label")
+  recoded_wide[label_names] <- Map(
+    function(label, variable) {
+      readr::parse_factor(
+        label,
+        ordered = TRUE,
+        levels = lookup$val_label[lookup$var_code == variable]
+      )
+    },
+    recoded_wide[label_names],
+    recode_variables
+  )
 
   dplyr::left_join(data, recoded_wide, by = id_variables)
 }
@@ -162,4 +166,23 @@ test_that("column-wise PUMS processing preserves vacant-record output", {
     )
 
   expect_identical(actual, expected)
+})
+
+test_that("PUMS recoding leaves data without recodable columns unchanged", {
+  metadata <- tidycensus::pums_variables %>%
+    dplyr::filter(.data$year == 2022, .data$survey == "acs1")
+  input <- dplyr::tibble(
+    SERIALNO = c("2022A", "2022B"),
+    SPORDER = c("1", "1"),
+    WGTP = c(10, 20)
+  )
+
+  expect_identical(
+    tidycensus:::pums_recode_variables(
+      input,
+      metadata,
+      id_variables = c("SERIALNO", "SPORDER")
+    ),
+    input
+  )
 })
