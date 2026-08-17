@@ -36,7 +36,7 @@ moe_sum <- function(moe, estimate = NULL, na.rm = FALSE) {
     forcalc <- moe
   }
 
-  squared <- map_dbl(forcalc, function(x) x^2)
+  squared <- forcalc^2
 
   result <- sqrt(sum(squared, na.rm = na.rm))
 
@@ -117,7 +117,6 @@ moe_product <- function(est1, est2, moe1, moe2) {
   return(result)
 
 }
-
 
 
 
